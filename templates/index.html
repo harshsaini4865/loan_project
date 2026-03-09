@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bank Loan Approval System</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow-x: hidden;
+        }
+
+        .container {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            max-width: 500px;
+            width: 90%;
+            animation: slideIn 0.8s ease-out;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(50px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+from flask import Flask, render_template, request, jsonify
+import random
+import time
+from datetime import datetime
+
+app = Flask(__name__)
+
+# Loan approval criteria
+APPROVAL_CRITERIA = {
+    'excellent': {'min_income_multiplier': 0.1, 'approval_rate': 0.95},
+    'good': {'min_income_multiplier': 0.15, 'approval_rate': 0.80},
+    'fair': {'min_income_multiplier': 0.25, 'approval_rate': 0.50},
+    'poor': {'min_income_multiplier': 0.40, 'approval_rate': 0.20}
+}
+
+# Employment multipliers
+EMPLOYMENT_MULTIPLIERS = {
+    'employed': 1.0,
+    'self-employed': 1.2,
+    'unemployed': 2.0,
+    'student': 1.5
+}
+
+def calculate_loan_eligibility(income, loan_amount, credit_score, employment):
+    """
+    Calculate loan eligibility based on multiple factors
+    """
+    try:
+        # Get base criteria for credit score
+        base_criteria = APPROVAL_CRITERIA.get(credit_score, APPROVAL_CRITERIA['poor'])
+        
+        # Calculate minimum required income
+        min_income = loan_amount * base_criteria['min_income_multiplier']
+        
+        # Apply employment multiplier
+        employment_multiplier = EMPLOYMENT_MULTIPLIERS.get(employment, 2.0)
+        adjusted_min_income = min_income * employment_multiplier
+        
+        # Check if income meets minimum requirement
+        income_adequate = income >= adjusted_min_income
+        
+        # Generate approval probability
+        base_approval_rate = base_criteria['approval_rate']
+        
+        # Adjust approval rate based on income adequacy
+        if income_adequate:
+            approval_rate = base_approval_rate
+        else:
+            approval_rate = base_approval_rate * 0.3  # Reduce approval rate if income inadequate
+        
+        # Add some randomness to make it more realistic
+        final_approval_rate = max(0.05, min(0.95, approval_rate + random.uniform(-0.1, 0.1)))
+        
+        # Determine approval
+        approved = random.random() < final_approval_rate
+        
+        # Generate appropriate interest rate
+        if approved:
+            base_rate = 5.0  # Base interest rate
+            credit_adjustment = {'excellent': -2.0, 'good': 0.0, 'fair': 2.0, 'poor': 4.0}
+            employment_adjustment = {'employed': 0.0, 'self-employed': 0.5, 'unemployed': 2.0, 'student': 1.0}
+            
+            interest_rate = (base_rate + 
+                           credit_adjustment.get(credit_score, 4.0) + 
+                           employment_adjustment.get(employment, 2.0) + 
+                           random.uniform(-0.5, 0.5))
+            
+            interest_rate = max(3.0, min(15.0, interest_rate))
+        else:
+            interest_rate = None
+        
+        return {
+            'approved': approved,
+            'interest_rate': round(interest_rate, 2) if interest_rate else None,
+            'monthly_payment': calculate_monthly_payment(loan_amount, interest_rate) if approved else None,
+            'reason': generate_approval_reason(approved, income, adjusted_min_income, credit_score, employment)
+        }
+        
+    except Exception as e:
+        return {
+            'approved': False,
+            'interest_rate': None,
+            'monthly_payment': None,
+            'reason': 'System error during evaluation'
+        }
+
+def calculate_monthly_payment(loan_amount, annual_rate, years=5):
+    """Calculate monthly loan payment"""
+    if not annual_rate:
+        return None
+    
+    monthly_rate = annual_rate / 100 / 12
+    num_payments = years * 12
+    
+    if monthly_rate == 0:
+        return loan_amount / num_payments
+    
+    monthly_payment = loan_amount * (monthly_rate * (1 + monthly_rate)**num_payments) / ((1 + monthly_rate)**num_payments - 1)
+    return round(monthly_payment, 2)
+
+def generate_approval_reason(approved, income, min_income, credit_score, employment):
+    """Generate appropriate approval/rejection reason"""
+    if approved:
+        reasons = [
+            "Your application meets our lending criteria.",
+            "Congratulations! You qualify for this loan amount.",
+            "Based on your financial profile, you are approved.",
+            "Your strong credit history and income qualify you for this loan."
+        ]
+        return random.choice(reasons)
+    else:
+        if income < min_income:
+            return "Your current income does not meet our minimum requirements for this loan amount."
+        elif credit_score == 'poor':
+            return "Your credit score does not currently meet our lending criteria."
+        elif employment == 'unemployed':
+            return "We require stable employment for loan approval."
+        else:
+            return "Based on our current lending criteria, we cannot approve your application at this time."
+
+@app.route('/')
+def index():
+    """Serve the main loan application page"""
+    return render_template('index.html')
+
+@app.route('/api/apply-loan', methods=['POST'])
+def apply_loan():
+    """Handle loan application submission"""
+    try:
+        # Get form data
+        data = request.get_json()
+        
+        # Extract application details
+        full_name = data.get('fullName', '')
+        email = data.get('email', '')
+        phone = data.get('phone', '')
+        income = float(data.get('income', 0))
+        loan_amount = float(data.get('loanAmount', 0))
+        credit_score = data.get('creditScore', 'poor')
+        employment = data.get('employment', 'unemployed')
+        
+        # Simulate processing time
+        time.sleep(2)
+        
+        # Calculate eligibility
+        result = calculate_loan_eligibility(income, loan_amount, credit_score, employment)
+        
+        # Create response
+        response = {
+            'success': True,
+            'application_id': f"APP{int(time.time())}",
+            'timestamp': datetime.now().isoformat(),
+            'applicant_name': full_name,
+            'loan_amount': loan_amount,
+            'approved': result['approved'],
+            'interest_rate': result['interest_rate'],
+            'monthly_payment': result['monthly_payment'],
+            'message': result['reason'],
+            'details': generate_detailed_response(result['approved'], loan_amount, result['interest_rate'], result['monthly_payment'])
+        }
+        
+        return jsonify(response)
+        
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'error': str(e),
+            'message': 'An error occurred while processing your application.'
+        }), 500
+
+def generate_detailed_response(approved, loan_amount, interest_rate, monthly_payment):
+    """Generate detailed response message"""
+    if approved:
+        return f"You have been approved for a ${loan_amount:,.2f} loan at {interest_rate}% APR. Your estimated monthly payment will be ${monthly_payment:,.2f} over 5 years."
+    else:
+        return "We encourage you to improve your credit score or consider a smaller loan amount. You may reapply after 6 months."
+
+@app.route('/api/loan-status/<application_id>')
+def loan_status(application_id):
+    """Check loan application status"""
+    # This would typically query a database
+    # For demo purposes, return a mock response
+    return jsonify({
+        'application_id': application_id,
+        'status': 'processed',
+        'decision': 'approved',
+        'timestamp': datetime.now().isoformat()
+    })
+
+@app.errorhandler(404)
+def not_found(error):
+    return jsonify({'error': 'Not found'}), 404
+
+@app.errorhandler(500)
+def internal_error(error):
+    return jsonify({'error': 'Internal server error'}), 500
+
+if __name__ == '__main__':
+    print("🚀 Starting Bank Loan Approval System...")
+    print("📍 Server will be available at: http://localhost:5000")
+    print("🔧 Debug mode enabled for development")
+    
+    app.run(debug=True, host='0.0.0.0', port=5000)
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .bank-icon {
+            width: 80px;
+            height: 80px;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            border-radius: 50%;
+            margin: 0 auto 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            animation: float 3s ease-in-out infinite;
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+
+        .bank-icon::before {
+            content: "🏦";
+            font-size: 40px;
+        }
+
+        h1 {
+            color: #333;
+            font-size: 28px;
+            margin-bottom: 10px;
+            animation: fadeInUp 1s ease-out 0.3s both;
+        }
+
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .subtitle {
+            color: #666;
+            font-size: 16px;
+            animation: fadeInUp 1s ease-out 0.5s both;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+            animation: fadeInUp 1s ease-out 0.7s both;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 600;
+            font-size: 14px;
+        }
+
+        input, select {
+            width: 100%;
+            padding: 12px 15px;
+            border: 2px solid #e1e5e9;
+            border-radius: 10px;
+            font-size: 16px;
+            transition: all 0.3s ease;
+            background: white;
+        }
+
+        input:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+            transform: translateY(-2px);
+        }
+
+        .loan-amount-slider {
+            margin: 20px 0;
+        }
+
+        .slider {
+            width: 100%;
+            height: 8px;
+            border-radius: 5px;
+            background: #ddd;
+            outline: none;
+            -webkit-appearance: none;
+        }
+
+        .slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 25px;
+            height: 25px;
+            border-radius: 50%;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(102, 126, 234, 0.3);
+            transition: all 0.3s ease;
+        }
+
+        .slider::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        .amount-display {
+            text-align: center;
+            font-size: 24px;
+            font-weight: bold;
+            color: #667eea;
+            margin: 10px 0;
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        .submit-btn {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            animation: fadeInUp 1s ease-out 0.9s both;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .submit-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+
+        .submit-btn:active {
+            transform: translateY(0);
+        }
+
+        .submit-btn::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+            transition: left 0.5s;
+        }
+
+        .submit-btn:hover::before {
+            left: 100%;
+        }
+
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+
+        .loading-spinner {
+            width: 60px;
+            height: 60px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        .loading-text {
+            color: white;
+            font-size: 18px;
+            margin-top: 20px;
+            text-align: center;
+        }
+
+        .result-container {
+            display: none;
+            text-align: center;
+            animation: slideIn 0.8s ease-out;
+        }
+
+        .result-icon {
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+            margin: 0 auto 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 50px;
+            animation: scaleIn 0.5s ease-out;
+        }
+
+        @keyframes scaleIn {
+            from {
+                opacity: 0;
+                transform: scale(0.5);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1);
+            }
+        }
+
+        .approved {
+            background: linear-gradient(45deg, #4CAF50, #45a049);
+            box-shadow: 0 10px 20px rgba(76, 175, 80, 0.3);
+        }
+
+        .rejected {
+            background: linear-gradient(45deg, #f44336, #da190b);
+            box-shadow: 0 10px 20px rgba(244, 67, 54, 0.3);
+        }
+
+        .result-message {
+            font-size: 24px;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        .result-details {
+            color: #666;
+            font-size: 16px;
+            margin-bottom: 30px;
+        }
+
+        .reset-btn {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 25px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .reset-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.3);
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: #e1e5e9;
+            border-radius: 3px;
+            margin: 20px 0;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 3px;
+        }
+
+        .floating-shapes {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: -1;
+        }
+
+        .shape {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 50%;
+            animation: float-shape 20s infinite linear;
+        }
+
+        @keyframes float-shape {
+            0% {
+                transform: translateY(100vh) rotate(0deg);
+                opacity: 0;
+            }
+            10% {
+                opacity: 1;
+            }
+            90% {
+                opacity: 1;
+            }
+            100% {
+                transform: translateY(-100vh) rotate(360deg);
+                opacity: 0;
+            }
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                padding: 30px 20px;
+                margin: 20px;
+            }
+            
+            h1 {
+                font-size: 24px;
+            }
+            
+            .bank-icon {
+                width: 60px;
+                height: 60px;
+            }
+            
+            .bank-icon::before {
+                font-size: 30px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="floating-shapes" id="floatingShapes"></div>
+    
+    <div class="container" id="mainContainer">
+        <div class="header">
+            <div class="bank-icon"></div>
+            <h1>Loan Approval System</h1>
+            <p class="subtitle">Get instant loan approval decision</p>
+        </div>
+
+        <form id="loanForm">
+            <div class="form-group">
+                <label for="fullName">Full Name</label>
+                <input type="text" id="fullName" name="fullName" required placeholder="Enter your full name">
+            </div>
+
+            <div class="form-group">
+                <label for="email">Email Address</label>
+                <input type="email" id="email" name="email" required placeholder="Enter your email">
+            </div>
+
+            <div class="form-group">
+                <label for="phone">Phone Number</label>
+                <input type="tel" id="phone" name="phone" required placeholder="Enter your phone number">
+            </div>
+
+            <div class="form-group">
+                <label for="income">Monthly Income ($)</label>
+                <input type="number" id="income" name="income" required placeholder="Enter your monthly income" min="1000">
+            </div>
+
+            <div class="form-group">
+                <label for="creditScore">Credit Score</label>
+                <select id="creditScore" name="creditScore" required>
+                    <option value="">Select your credit score range</option>
+                    <option value="excellent">Excellent (750+)</option>
+                    <option value="good">Good (650-749)</option>
+                    <option value="fair">Fair (550-649)</option>
+                    <option value="poor">Poor (Below 550)</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="employment">Employment Status</label>
+                <select id="employment" name="employment" required>
+                    <option value="">Select employment status</option>
+                    <option value="employed">Employed</option>
+                    <option value="self-employed">Self-employed</option>
+                    <option value="unemployed">Unemployed</option>
+                    <option value="student">Student</option>
+                </select>
+            </div>
+
+            <div class="loan-amount-slider">
+                <label for="loanAmount">Loan Amount Requested</label>
+                <input type="range" id="loanAmount" name="loanAmount" min="1000" max="100000" value="25000" class="slider">
+                <div class="amount-display" id="amountDisplay">$25,000</div>
+            </div>
+
+            <div class="progress-bar">
+                <div class="progress-fill" id="progressFill"></div>
+            </div>
+
+            <button type="submit" class="submit-btn" id="submitBtn">
+                <span id="btnText">Apply for Loan</span>
+            </button>
+        </form>
+    </div>
+
+    <div class="loading-overlay" id="loadingOverlay">
+        <div>
+            <div class="loading-spinner"></div>
+            <div class="loading-text" id="loadingText">Processing your application...</div>
+        </div>
+    </div>
+
+    <div class="container result-container" id="resultContainer">
+        <div class="result-icon" id="resultIcon"></div>
+        <div class="result-message" id="resultMessage"></div>
+        <div class="result-details" id="resultDetails"></div>
+        <button class="reset-btn" onclick="resetForm()">Apply for Another Loan</button>
+    </div>
+
+    <script>
+        // Floating shapes animation
+        function createFloatingShapes() {
+            const shapesContainer = document.getElementById('floatingShapes');
+            const numberOfShapes = 15;
+            
+            for (let i = 0; i < numberOfShapes; i++) {
+                const shape = document.createElement('div');
+                shape.className = 'shape';
+                shape.style.width = Math.random() * 40 + 20 + 'px';
+                shape.style.height = shape.style.width;
+                shape.style.left = Math.random() * 100 + '%';
+                shape.style.animationDelay = Math.random() * 20 + 's';
+                shape.style.animationDuration = (Math.random() * 20 + 20) + 's';
+                shapesContainer.appendChild(shape);
+            }
+        }
+
+        // Loan amount slider
+        const loanAmountSlider = document.getElementById('loanAmount');
+        const amountDisplay = document.getElementById('amountDisplay');
+        const progressFill = document.getElementById('progressFill');
+
+        loanAmountSlider.addEventListener('input', function() {
+            const value = this.value;
+            amountDisplay.textContent = ' + parseInt(value).toLocaleString();
+            
+            // Update progress bar
+            const percentage = ((value - this.min) / (this.max - this.min)) * 100;
+            progressFill.style.width = percentage + '%';
+        });
+
+        // Form validation and progress
+        const form = document.getElementById('loanForm');
+        const inputs = form.querySelectorAll('input, select');
+        
+        inputs.forEach(input => {
+            input.addEventListener('input', updateFormProgress);
+            input.addEventListener('change', updateFormProgress);
+        });
+
+        function updateFormProgress() {
+            let filledFields = 0;
+            inputs.forEach(input => {
+                if (input.value.trim() !== '') {
+                    filledFields++;
+                }
+            });
+            
+            const progress = (filledFields / inputs.length) * 100;
+            progressFill.style.width = progress + '%';
+        }
+
+        // Form submission
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            // Show loading overlay
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            const loadingText = document.getElementById('loadingText');
+            const mainContainer = document.getElementById('mainContainer');
+            
+            loadingOverlay.style.display = 'flex';
+            mainContainer.style.display = 'none';
+            
+            // Simulate processing steps
+            const steps = [
+                "Validating your information...",
+                "Checking credit score...",
+                "Analyzing employment status...",
+                "Calculating loan eligibility...",
+                "Finalizing decision..."
+            ];
+            
+            // Start step animation
+            let stepIndex = 0;
+            const stepInterval = setInterval(() => {
+                if (stepIndex < steps.length) {
+                    loadingText.textContent = steps[stepIndex];
+                    stepIndex++;
+                } else {
+                    clearInterval(stepInterval);
+                }
+            }, 1000);
+            
+            try {
+                // Collect form data
+                const formData = new FormData(form);
+                const applicationData = {
+                    fullName: formData.get('fullName'),
+                    email: formData.get('email'),
+                    phone: formData.get('phone'),
+                    income: parseFloat(formData.get('income')),
+                    loanAmount: parseFloat(formData.get('loanAmount')),
+                    creditScore: formData.get('creditScore'),
+                    employment: formData.get('employment')
+                };
+                
+                // Send to backend API
+                const response = await fetch('/api/apply-loan', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(applicationData),
+                    timeout: 10000 // 10 second timeout
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    // Show result from backend
+                    showResultFromBackend(result);
+                } else {
+                    // Handle backend error
+                    showResult(false, 'Application Error', result.message || 'An error occurred while processing your application.');
+                }
+                
+            } catch (error) {
+                console.error('Error submitting application:', error);
+                
+                // Fallback to client-side approval logic
+                loadingText.textContent = 'Using offline evaluation...';
+                await sleep(1000);
+                
+                const clientResult = calculateClientSideApproval(applicationData);
+                showClientSideResult(clientResult);
+                
+            } finally {
+                clearInterval(stepInterval);
+            }
+        });
+        
+        function showResultFromBackend(result) {
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            const resultContainer = document.getElementById('resultContainer');
+            const resultIcon = document.getElementById('resultIcon');
+            const resultMessage = document.getElementById('resultMessage');
+            const resultDetails = document.getElementById('resultDetails');
+            
+            loadingOverlay.style.display = 'none';
+            resultContainer.style.display = 'block';
+            
+            if (result.approved) {
+                resultIcon.className = 'result-icon approved';
+                resultIcon.textContent = '✓';
+                resultMessage.style.color = '#4CAF50';
+                resultMessage.textContent = 'Congratulations! Your loan has been approved!';
+                resultDetails.innerHTML = `
+                    <strong>Application ID:</strong> ${result.application_id}<br>
+                    <strong>Loan Amount:</strong> ${result.loan_amount.toLocaleString()}<br>
+                    <strong>Interest Rate:</strong> ${result.interest_rate}% APR<br>
+                    <strong>Monthly Payment:</strong> ${result.monthly_payment.toLocaleString()}<br><br>
+                    ${result.details}
+                `;
+            } else {
+                resultIcon.className = 'result-icon rejected';
+                resultIcon.textContent = '✗';
+                resultMessage.style.color = '#f44336';
+                resultMessage.textContent = 'Application Declined';
+                resultDetails.innerHTML = `
+                    <strong>Application ID:</strong> ${result.application_id}<br><br>
+                    ${result.message}<br><br>
+                    ${result.details}
+                `;
+            }
+        }
+
+        function calculateClientSideApproval(applicationData) {
+            """
+            Client-side loan approval logic as fallback when backend is unavailable
+            Provides detailed personalized messages based on form data
+            """
+            const { income, loanAmount, creditScore, employment, fullName } = applicationData;
+            
+            // Approval criteria
+            const criteria = {
+                'excellent': { minIncomeRatio: 0.1, approvalRate: 0.95, message: 'excellent credit history' },
+                'good': { minIncomeRatio: 0.15, approvalRate: 0.80, message: 'good credit standing' },
+                'fair': { minIncomeRatio: 0.25, approvalRate: 0.50, message: 'fair credit profile' },
+                'poor': { minIncomeRatio: 0.40, approvalRate: 0.20, message: 'challenging credit situation' }
+            };
+            
+            const employmentMultipliers = {
+                'employed': 1.0,
+                'self-employed': 1.2,
+                'unemployed': 2.0,
+                'student': 1.5
+            };
+            
+            // Calculate eligibility
+            const baseCriteria = criteria[creditScore] || criteria['poor'];
+            const minIncome = loanAmount * baseCriteria.minIncomeRatio;
+            const employmentMultiplier = employmentMultipliers[employment] || 2.0;
+            const adjustedMinIncome = minIncome * employmentMultiplier;
+            
+            const incomeAdequate = income >= adjustedMinIncome;
+            const approvalProbability = baseCriteria.approvalRate * (incomeAdequate ? 1.0 : 0.3);
+            const approved = Math.random() < approvalProbability;
+            
+            // Generate personalized messages
+            let message = '';
+            let details = '';
+            let interestRate = null;
+            let monthlyPayment = null;
+            
+            if (approved) {
+                // Calculate interest rate based on risk factors
+                const baseRate = 5.0;
+                const creditAdjustment = {'excellent': -2.0, 'good': 0.0, 'fair': 2.0, 'poor': 4.0};
+                const employmentAdjustment = {'employed': 0.0, 'self-employed': 0.5, 'unemployed': 2.0, 'student': 1.0};
+                
+                interestRate = baseRate + 
+                              (creditAdjustment[creditScore] || 4.0) + 
+                              (employmentAdjustment[employment] || 2.0) + 
+                              (Math.random() - 0.5);
+                interestRate = Math.max(3.0, Math.min(15.0, interestRate));
+                
+                // Calculate monthly payment (5-year term)
+                const monthlyRate = interestRate / 100 / 12;
+                const numPayments = 5 * 12;
+                monthlyPayment = loanAmount * (monthlyRate * Math.pow(1 + monthlyRate, numPayments)) / (Math.pow(1 + monthlyRate, numPayments) - 1);
+                
+                // Personalized approval messages
+                const approvalMessages = [
+                    `Congratulations ${fullName.split(' ')[0]}! Based on your ${baseCriteria.message} and income of ${income.toLocaleString()}, you're approved for ${loanAmount.toLocaleString()}.`,
+                    `Great news ${fullName.split(' ')[0]}! Your application for ${loanAmount.toLocaleString()} has been approved with your ${employment} status and ${baseCriteria.message}.`,
+                    `Welcome ${fullName.split(' ')[0]}! You've been approved for ${loanAmount.toLocaleString()}. Your financial profile meets our lending criteria.`,
+                    `Excellent ${fullName.split(' ')[0]}! We're pleased to approve your ${loanAmount.toLocaleString()} loan application.`,
+                ];
+                
+                message = approvalMessages[Math.floor(Math.random() * approvalMessages.length)];
+                details = `With your ${creditScore} credit score and ${employment} status, you qualify for competitive rates. Your estimated monthly payment will be ${monthlyPayment.toFixed(2)} over 5 years.`;
+                
+            } else {
+                // Personalized rejection messages
+                if (!incomeAdequate) {
+                    const shortfall = adjustedMinIncome - income;
+                    message = `We regret that we cannot approve your application at this time, ${fullName.split(' ')[0]}.`;
+                    details = `Your current monthly income of ${income.toLocaleString()} falls short of our minimum requirement of ${adjustedMinIncome.toLocaleString()} by ${shortfall.toLocaleString()} for a ${loanAmount.toLocaleString()} loan. Consider applying for a smaller amount or improving your income.`;
+                } else if (creditScore === 'poor') {
+                    message = `We're unable to approve your application, ${fullName.split(' ')[0]}.`;
+                    details = `Your current credit score falls below our minimum threshold. We recommend working on improving your credit score by paying bills on time and reducing debt. You may reapply after 6-12 months of improved credit history.`;
+                } else if (employment === 'unemployed') {
+                    message = `We cannot approve your application at this time, ${fullName.split(' ')[0]}.`;
+                    details = `Stable employment is required for loan approval. Please reapply once you have secured stable employment and can provide proof of income.`;
+                } else {
+                    message = `We regret to inform you that your application has been declined, ${fullName.split(' ')[0]}.`;
+                    details = `Based on our current lending criteria and your ${baseCriteria.message}, we cannot approve this loan amount. Consider applying for a smaller amount or with a co-signer.`;
+                }
+            }
+            
+            return {
+                approved: approved,
+                message: message,
+                details: details,
+                interest_rate: interestRate ? parseFloat(interestRate.toFixed(2)) : null,
+                monthly_payment: monthlyPayment ? parseFloat(monthlyPayment.toFixed(2)) : null,
+                application_id: 'CLIENT' + Date.now(),
+                reason: approved ? 'Meets lending criteria' : 'Does not meet current requirements'
+            };
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        function showResult(approved, message, details) {
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            const resultContainer = document.getElementById('resultContainer');
+            const resultIcon = document.getElementById('resultIcon');
+            const resultMessage = document.getElementById('resultMessage');
+            const resultDetails = document.getElementById('resultDetails');
+            
+            loadingOverlay.style.display = 'none';
+            resultContainer.style.display = 'block';
+            
+            if (approved) {
+                resultIcon.className = 'result-icon approved';
+                resultIcon.textContent = '✓';
+                resultMessage.style.color = '#4CAF50';
+            } else {
+                resultIcon.className = 'result-icon rejected';
+                resultIcon.textContent = '✗';
+                resultMessage.style.color = '#f44336';
+            }
+            
+            resultMessage.textContent = message;
+            resultDetails.textContent = details;
+        }
+
+        function showClientSideResult(result) {
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            const resultContainer = document.getElementById('resultContainer');
+            const resultIcon = document.getElementById('resultIcon');
+            const resultMessage = document.getElementById('resultMessage');
+            const resultDetails = document.getElementById('resultDetails');
+            
+            loadingOverlay.style.display = 'none';
+            resultContainer.style.display = 'block';
+            
+            if (result.approved) {
+                resultIcon.className = 'result-icon approved';
+                resultIcon.textContent = '✓';
+                resultMessage.style.color = '#4CAF50';
+                resultMessage.textContent = 'Loan Approved!';
+                resultDetails.innerHTML = `
+                    <strong>Application ID:</strong> ${result.application_id}<br>
+                    <strong>Loan Amount:</strong> ${result.loanAmount.toLocaleString()}<br>
+                    <strong>Interest Rate:</strong> ${result.interest_rate}% APR<br>
+                    <strong>Monthly Payment:</strong> ${result.monthly_payment.toLocaleString()}<br><br>
+                    ${result.message}<br><br>
+                    ${result.details}
+                `;
+            } else {
+                resultIcon.className = 'result-icon rejected';
+                resultIcon.textContent = '✗';
+                resultMessage.style.color = '#f44336';
+                resultMessage.textContent = 'Unable to Approve';
+                resultDetails.innerHTML = `
+                    <strong>Application ID:</strong> ${result.application_id}<br><br>
+                    ${result.message}<br><br>
+                    ${result.details}
+                `;
+            }
+        }
+
+        function resetForm() {
+            const mainContainer = document.getElementById('mainContainer');
+            const resultContainer = document.getElementById('resultContainer');
+            const form = document.getElementById('loanForm');
+            const progressFill = document.getElementById('progressFill');
+            
+            form.reset();
+            resultContainer.style.display = 'none';
+            mainContainer.style.display = 'block';
+            progressFill.style.width = '0%';
+            amountDisplay.textContent = '$25,000';
+            loanAmountSlider.value = 25000;
+        }
+
+        // Initialize floating shapes
+        createFloatingShapes();
+        
+        // Add input animations
+        inputs.forEach(input => {
+            input.addEventListener('focus', function() {
+                this.parentElement.style.transform = 'scale(1.02)';
+            });
+            
+            input.addEventListener('blur', function() {
+                this.parentElement.style.transform = 'scale(1)';
+            });
+        });
+    </script>
+</body>
+</html>
